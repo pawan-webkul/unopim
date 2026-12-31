@@ -86,18 +86,22 @@ jobs:
             IS_PRERELEASE="true"
           fi
 
-          # Is build commit on default-branch line?
-          BUILD_SHA="${{ github.sha }}"
-          COMPARE_STATUS=$(gh api "repos/${{ github.repository }}/compare/${DEFAULT_BRANCH}...${BUILD_SHA}" --jq '.status' 2>/dev/null || echo "unknown")
+          # Is this the highest stable SemVer tag in the repository?
+          HIGHEST_TAG=$(git ls-remote --tags --refs origin 'v*' \
+            | awk '{print $2}' \
+            | sed 's#refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V \
+            | tail -n 1)
 
-          ON_DEFAULT_BRANCH="false"
-          case "$COMPARE_STATUS" in
-            identical|behind) ON_DEFAULT_BRANCH="true" ;;
-          esac
+          IS_HIGHEST="false"
+          if [ -z "$HIGHEST_TAG" ] || [ "$GIT_TAG" = "$HIGHEST_TAG" ]; then
+            IS_HIGHEST="true"
+          fi
 
-          # :latest only for stable releases on default-branch line.
+          # :latest only for the highest stable release (never pre-releases or older lines).
           PUSH_LATEST="false"
-          if [ "$IS_PRERELEASE" = "false" ] && [ "$ON_DEFAULT_BRANCH" = "true" ]; then
+          if [ "$IS_PRERELEASE" = "false" ] && [ "$IS_HIGHEST" = "true" ]; then
             PUSH_LATEST="true"
           fi
 
@@ -106,14 +110,13 @@ jobs:
             echo "minor=$MINOR"
             echo "git_tag=$GIT_TAG"
             echo "is_prerelease=$IS_PRERELEASE"
-            echo "on_default_branch=$ON_DEFAULT_BRANCH"
+            echo "highest_tag=${HIGHEST_TAG:-none}"
+            echo "is_highest=$IS_HIGHEST"
             echo "push_latest=$PUSH_LATEST"
-            echo "default_branch=$DEFAULT_BRANCH"
-            echo "compare_status=$COMPARE_STATUS"
           } >> "$GITHUB_OUTPUT"
 
           echo "Resolved git tag: $GIT_TAG -> docker version: $VERSION (minor: $MINOR)"
-          echo "Pre-release: $IS_PRERELEASE | On default branch: $ON_DEFAULT_BRANCH ($COMPARE_STATUS) | Push :latest: $PUSH_LATEST"
+          echo "Pre-release: $IS_PRERELEASE | Highest stable tag: ${HIGHEST_TAG:-none} (is highest: $IS_HIGHEST) | Push :latest: $PUSH_LATEST"
 
       # For release events the initial checkout already lands on the tag's
       # commit (GITHUB_SHA == tag commit). For workflow_dispatch the initial
@@ -142,8 +145,8 @@ jobs:
             TAGS="$TAGS,webkul/unopim:${{ steps.version.outputs.minor }}"
           fi
 
-          # :latest is strictly tied to the default branch line. Stable
-          # release on a side branch updates :minor (above) but NOT :latest.
+          # :latest tracks the highest stable SemVer release (never pre-releases
+          # or older maintenance branches).
           if [ "${{ steps.version.outputs.push_latest }}" = "true" ]; then
             TAGS="$TAGS,webkul/unopim:latest"
           fi
@@ -156,13 +159,12 @@ jobs:
           TAGS="webkul/unopim-queue:${{ steps.version.outputs.version }}"
 
           # :minor updates for every stable release on its release line
-          # (skipped only for pre-releases). See web tags step for the
-          # rationale on why :minor is not gated on default-branch.
+          # (skipped only for pre-releases).
           if [ "${{ steps.version.outputs.is_prerelease }}" = "false" ]; then
             TAGS="$TAGS,webkul/unopim-queue:${{ steps.version.outputs.minor }}"
           fi
 
-          # :latest only for stable releases on the default-branch line.
+          # :latest tracks the highest stable SemVer release.
           if [ "${{ steps.version.outputs.push_latest }}" = "true" ]; then
             TAGS="$TAGS,webkul/unopim-queue:latest"
           fi
@@ -253,7 +255,7 @@ jobs:
             echo "- Docker version: \`${{ steps.version.outputs.version }}\` (minor: \`${{ steps.version.outputs.minor }}\`)"
             echo "- Platforms: \`linux/amd64\`, \`linux/arm64\`"
             echo "- Pre-release: \`${{ steps.version.outputs.is_prerelease }}\`"
-            echo "- On default branch (\`${{ steps.version.outputs.default_branch }}\`): \`${{ steps.version.outputs.on_default_branch }}\` (compare: \`${{ steps.version.outputs.compare_status }}\`)"
+            echo "- Highest stable tag: \`${{ steps.version.outputs.highest_tag }}\` (is highest: \`${{ steps.version.outputs.is_highest }}\`)"
             echo "- Pushed \`:latest\`: \`${{ steps.version.outputs.push_latest }}\`"
             echo ""
             echo "**Web tags:** \`${{ steps.web_tags.outputs.tags }}\`"
